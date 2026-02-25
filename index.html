@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Flappy Premium</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+html,body{
+    width:100%;height:100%;
+    overflow:hidden;background:#000;
+    font-family:'Segoe UI',sans-serif;
+}
+#game-container{
+    position:fixed;inset:0;
+    display:flex;justify-content:center;align-items:center;
+}
+#game-canvas{ background:#0f172a;display:block; }
+#ui-layer{ position:absolute;inset:0;pointer-events:none; }
+.screen{
+    position:absolute;inset:0;
+    display:flex;flex-direction:column;
+    justify-content:center;align-items:center;
+    background:rgba(0,0,0,0.78);color:white;
+    text-align:center;padding:40px;pointer-events:auto;
+}
+.hidden{display:none!important;}
+button{
+    padding:14px 32px;font-size:16px;font-weight:700;
+    background:#fff700;border:none;border-radius:8px;
+    cursor:pointer;color:#000;
+}
+#score-board{
+    position:absolute;top:30px;width:100%;
+    text-align:center;font-size:60px;font-weight:900;
+    color:#fff;text-shadow:0 4px 15px rgba(0,0,0,0.5);
+    pointer-events:none;
+}
+video{
+    border-radius:16px;margin:20px 0;
+    max-width:260px;max-height:300px;
+}
+#game-over-screen h2{
+    font-size:28px;color:#fff700;margin-bottom:8px;
+    text-shadow:0 0 20px rgba(255,247,0,0.6);
+    letter-spacing:1px;
+}
+</style>
+</head>
+<body>
+<div id="game-container">
+<div id="ui-layer">
+
+  <div id="start-screen" class="screen">
+      <h1 style="font-size:36px;margin-bottom:10px;">🐦 Flappy Premium</h1>
+      <p style="margin:12px 0 24px;opacity:0.8;">Press SPACE or TAP to Fly</p>
+      <button id="start-btn">START GAME</button>
+  </div>
+
+  <div id="score-board" class="hidden">
+      <span id="current-score">0</span>
+  </div>
+
+  <div id="game-over-screen" class="screen hidden">
+      <h2>REEL STAR KARTHIK</h2>
+      <video id="gameover-video" autoplay loop playsinline></video>
+      <p style="margin:6px 0 4px">Score: <span id="final-score">0</span></p>
+      <p style="margin-bottom:20px">Best: <span id="best-score">0</span></p>
+      <button id="restart-btn">TRY AGAIN</button>
+  </div>
+
+</div>
+<canvas id="game-canvas" width="500" height="729"></canvas>
+</div>
+
+<script>
+/* ============================================================
+   SOUND EFFECTS
+   Source: github.com/samuelcust/flappy-bird-assets (MIT)
+   Raw CDN links — no download needed, loads online automatically
+   ============================================================
+
+   FILE NAMES & WHAT THEY DO:
+   ┌─────────────────┬──────────────────────────────────────────────────────────────────────────────────────────┐
+   │ sfx_wing.ogg    │ Wing flap — plays every time you tap/space to jump                                       │
+   │ sfx_point.ogg   │ Score ding — plays each time bird passes through a pipe gap                              │
+   │ sfx_hit.ogg     │ Hit thud — plays the moment bird collides with pipe or ground                            │
+   │ sfx_die.ogg     │ Die sound — plays right after hit, when game officially ends                             │
+   │ sfx_swooshing.ogg│ Swoosh — plays on game start screen transition / menu                                  │
+   └─────────────────┴──────────────────────────────────────────────────────────────────────────────────────────┘
+
+   DIRECT DOWNLOAD LINKS (right-click → Save As):
+   https://raw.githubusercontent.com/samuelcust/flappy-bird-assets/master/audio/sfx_wing.ogg
+   https://raw.githubusercontent.com/samuelcust/flappy-bird-assets/master/audio/sfx_point.ogg
+   https://raw.githubusercontent.com/samuelcust/flappy-bird-assets/master/audio/sfx_hit.ogg
+   https://raw.githubusercontent.com/samuelcust/flappy-bird-assets/master/audio/sfx_die.ogg
+   https://raw.githubusercontent.com/samuelcust/flappy-bird-assets/master/audio/sfx_swooshing.ogg
+
+   TO USE LOCAL FILES INSTEAD (offline):
+   1. Download all 5 files above into a folder called "sounds/" next to index.html
+   2. Replace the BASE_AUDIO_URL line below with: const BASE_AUDIO_URL = "sounds/";
+   ============================================================ */
+
+const BASE_AUDIO_URL = "sound/";
+
+function makeSound(file) {
+    const a = new Audio(BASE_AUDIO_URL + file);
+    a.preload = "auto";
+    return a;
+}
+
+const SFX = {
+    wing    : makeSound("sfx_wing.ogg"),
+    point   : makeSound("sfx_point.ogg"),
+    hit     : makeSound("sfx_hit.ogg"),
+    die     : makeSound("sfx_die.ogg"),
+    swoosh  : makeSound("sfx_swooshing.ogg")
+};
+
+function playSound(sfx) {
+    try {
+        sfx.currentTime = 0;
+        sfx.play().catch(()=>{});
+    } catch(e) {}
+}
+
+/* ========= CANVAS SETUP ========= */
+const canvas = document.getElementById("game-canvas");
+const ctx    = canvas.getContext("2d");
+const BW = 500, BH = 729;
+
+function resizeGame(){
+    const s = Math.min(window.innerWidth/BW, window.innerHeight/BH);
+    canvas.style.width  = BW*s+"px";
+    canvas.style.height = BH*s+"px";
+}
+window.addEventListener("resize", resizeGame);
+resizeGame();
+
+/* ========= UI ========= */
+const startScreen    = document.getElementById("start-screen");
+const gameOverScreen = document.getElementById("game-over-screen");
+const scoreBoard     = document.getElementById("score-board");
+const currentScoreEl = document.getElementById("current-score");
+const finalScoreEl   = document.getElementById("final-score");
+const bestScoreEl    = document.getElementById("best-score");
+const startBtn       = document.getElementById("start-btn");
+const restartBtn     = document.getElementById("restart-btn");
+const gameOverVideo  = document.getElementById("gameover-video");
+
+/* ========= PRE-LOAD ALL 212 PIPE IMAGES ========= */
+const TOTAL_PIPE_IMGS = 212;
+const TOTAL_VIDEOS    = 35;
+
+const loadedPipeImgs = [];
+for(let i = 1; i <= TOTAL_PIPE_IMGS; i++){
+    const img = new Image();
+    img.src = `pipe-images/btimages${i}.jpg`;
+    loadedPipeImgs.push(img);
+}
+
+const videoSrcs = [];
+for(let i = 1; i <= TOTAL_VIDEOS; i++) videoSrcs.push(`videos/btvideo${i}.mp4`);
+
+/* ========= SHUFFLE POOL ========= */
+function ShufflePool(arr){
+    this.src = arr.slice(); this.pool = [];
+    this.pick = function(){
+        if(!this.pool.length){
+            this.pool = this.src.slice();
+            for(let i=this.pool.length-1;i>0;i--){
+                const j=Math.floor(Math.random()*(i+1));
+                [this.pool[i],this.pool[j]]=[this.pool[j],this.pool[i]];
+            }
+        }
+        return this.pool.pop();
+    };
+}
+
+const imgPool   = new ShufflePool(loadedPipeImgs);
+const videoPool = new ShufflePool(videoSrcs);
+
+/* ========= PLAYER IMAGE ========= */
+const playerImg = new Image();
+playerImg.src = "player.png";
+
+/* ========= GAME STATE ========= */
+let gameState     = "menu";
+let score         = 0;
+let bestScore     = parseInt(localStorage.getItem("bestScore")) || 0;
+let gravityActive = false;
+bestScoreEl.textContent = bestScore;
+
+/* ========= BIRD ========= */
+const bird = {
+    x:120, y:BH/2, width:60, height:60,
+    velocity:0, gravity:0.5, jump:-9, rotation:0
+};
+
+/* ========= PIPES ========= */
+let pipes=[], pipeTimer=0;
+const PIPE_WIDTH=80, PIPE_GAP=240, PIPE_SPEED=3;
+
+/* ========= RESET ========= */
+function resetGame(){
+    score=0; bird.y=BH/2; bird.velocity=0; bird.rotation=0;
+    pipes=[]; pipeTimer=0; gravityActive=false;
+    currentScoreEl.textContent="0";
+}
+
+/* ========= SPAWN PIPE ========= */
+function spawnPipe(){
+    const min=80, max=BH-200-PIPE_GAP;
+    const topHeight=Math.random()*(max-min)+min;
+    const imgTop = imgPool.pick();
+    const imgBot = imgPool.pick();
+    pipes.push({x:BW, topHeight, scored:false, imgTop, imgBot});
+}
+
+/* ========= START ========= */
+function startGame(){
+    resetGame();
+    gameState="playing";
+    startScreen.classList.add("hidden");
+    gameOverScreen.classList.add("hidden");
+    scoreBoard.classList.remove("hidden");
+    gameOverVideo.pause();
+    gameOverVideo.src="";
+    playSound(SFX.swoosh);  // swoosh on game start
+}
+
+/* ========= END ========= */
+function endGame(){
+    if(gameState==="gameover") return;
+    gameState="gameover";
+    scoreBoard.classList.add("hidden");
+    gameOverScreen.classList.remove("hidden");
+
+    finalScoreEl.textContent=score;
+    if(score>bestScore){ bestScore=score; localStorage.setItem("bestScore",bestScore); }
+    bestScoreEl.textContent=bestScore;
+
+    // Play hit then die with a short delay between them
+    playSound(SFX.hit);
+    setTimeout(()=>playSound(SFX.die), 500);
+
+    const src=videoPool.pick();
+    gameOverVideo.src=src;
+    gameOverVideo.muted=false;
+    gameOverVideo.load();
+    gameOverVideo.play().catch(()=>{
+        const unlock=()=>{ gameOverVideo.play(); document.removeEventListener("click",unlock); document.removeEventListener("touchstart",unlock); };
+        document.addEventListener("click",unlock,{once:true});
+        document.addEventListener("touchstart",unlock,{once:true});
+    });
+}
+
+/* ========= UPDATE ========= */
+function update(){
+    if(gameState!=="playing") return;
+
+    if(gravityActive){
+        bird.velocity+=bird.gravity;
+        bird.y+=bird.velocity;
+        let tr=bird.velocity*3;
+        tr=Math.max(-25,Math.min(90,tr));
+        bird.rotation+=(tr-bird.rotation)*0.1;
+
+        pipeTimer++;
+        if(pipeTimer>90){ spawnPipe(); pipeTimer=0; }
+        for(const p of pipes) p.x-=PIPE_SPEED;
+
+        for(const p of pipes){
+            if(!p.scored && p.x+PIPE_WIDTH<bird.x){
+                p.scored=true; score++;
+                currentScoreEl.textContent=score;
+                playSound(SFX.point);  // ding on score!
+            }
+        }
+        pipes=pipes.filter(p=>p.x+PIPE_WIDTH>0);
+    }
+
+    if(bird.y+bird.height/2>BH-80 || bird.y-bird.height/2<0){
+        if(gravityActive) endGame();
+    }
+    for(const p of pipes){
+        if(
+            bird.x+bird.width/2>p.x &&
+            bird.x-bird.width/2<p.x+PIPE_WIDTH &&
+            (bird.y-bird.height/2<p.topHeight || bird.y+bird.height/2>p.topHeight+PIPE_GAP)
+        ){ endGame(); break; }
+    }
+}
+
+/* ========= RENDER ========= */
+function drawSection(img,x,y,w,h){
+    if(h<=0) return;
+    if(img&&img.complete&&img.naturalWidth>0){
+        ctx.drawImage(img,x,y,w,h);
+    } else {
+        ctx.fillStyle="#22c55e";
+        ctx.fillRect(x,y,w,h);
+    }
+}
+
+function render(){
+    ctx.clearRect(0,0,BW,BH);
+    ctx.fillStyle="#0f172a";
+    ctx.fillRect(0,0,BW,BH);
+
+    for(const p of pipes){
+        const botY=p.topHeight+PIPE_GAP;
+        const botH=BH-80-botY;
+        drawSection(p.imgTop, p.x, 0,    PIPE_WIDTH, p.topHeight);
+        drawSection(p.imgBot, p.x, botY, PIPE_WIDTH, botH);
+    }
+
+    ctx.fillStyle="#111827";
+    ctx.fillRect(0,BH-80,BW,80);
+
+    ctx.save();
+    ctx.translate(bird.x,bird.y);
+    ctx.rotate(bird.rotation*Math.PI/180);
+    if(playerImg.complete&&playerImg.naturalWidth>0){
+        ctx.drawImage(playerImg,-bird.width/2,-bird.height/2,bird.width,bird.height);
+    } else {
+        ctx.fillStyle="#facc15";
+        ctx.beginPath();
+        ctx.arc(0,0,bird.width/2,0,Math.PI*2);
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+/* ========= LOOP ========= */
+(function loop(){ update(); render(); requestAnimationFrame(loop); })();
+
+/* ========= CONTROLS ========= */
+function flap(){
+    if(gameState==="menu")     { startGame(); return; }
+    if(gameState==="playing")  { bird.velocity=bird.jump; gravityActive=true; playSound(SFX.wing); }
+    if(gameState==="gameover") { startGame(); }
+}
+
+document.addEventListener("keydown",e=>{ if(e.code==="Space"){ e.preventDefault(); flap(); } });
+canvas.addEventListener("mousedown", flap);
+canvas.addEventListener("touchstart",e=>{ e.preventDefault(); flap(); },{passive:false});
+startBtn.onclick=startGame;
+restartBtn.onclick=startGame;
+</script>
+</body>
+</html>
